@@ -1,0 +1,235 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace FilePickerMover.Tests;
+
+internal static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        try
+        {
+            if (args is ["--monitor"])
+            {
+                using var parent = Process.GetProcessById(int.Parse(Console.ReadLine()!));
+                using var tray = new Tray();
+                using var timer = new System.Windows.Forms.Timer { Interval = 500 };
+                timer.Tick += (_, _) => { if (parent.HasExited) Application.ExitThread(); };
+                timer.Start();
+                Console.WriteLine("ready");
+                Application.Run(tray);
+                return 0;
+            }
+            TestSessions();
+            if (args is ["--desktop"]) Desktop.Run();
+            if (args is ["--package", var exe]) Desktop.Run(package: Path.GetFullPath(exe));
+            if (args is ["--apps"]) Desktop.Run(true);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+
+    internal static void Check(bool condition, string description)
+    {
+        if (!condition) throw new Exception("FAILED: " + description);
+        Console.WriteLine("PASS " + description);
+    }
+
+    private static void TestSessions()
+    {
+        var sessions = new Sessions();
+        var first = new Visit(5);
+        var last = new Visit(6);
+        sessions.Viewed(first);
+        sessions.Open(1);
+        Check(sessions.Take(1) == null, "no folder from before the dialog opened");
+        sessions.Viewed(first);
+        sessions.Open(2);
+        Check(sessions.Take(2) == null, "a new dialog starts empty");
+        sessions.Open(1);
+        Check(sessions.Take(1) == first && sessions.Take(1) == null, "consume a visit only once");
+        sessions.Viewed(first);
+        sessions.Viewed(last);
+        Check(sessions.Take(1) == last && sessions.Take(2) == last, "last visit, independent dialogs");
+        sessions.Viewed(first);
+        sessions.Close(1);
+        sessions.Open(1);
+        Check(sessions.Take(1) == null, "reused window handle starts fresh");
+        sessions.Reset();
+        Check(sessions.Count == 0 && sessions.Take(2) == null, "pause clears history");
+        Check(Explorer.IsFolderPath(@"C:\") && Explorer.IsFolderPath(@"J:\Dropbox\Å + spaces") &&
+            Explorer.IsFolderPath(@"\\server\share\path"), "drive, Unicode and UNC paths");
+        foreach (string s in new[] { "", "::GUID", "shell:Home", "relative", @"C:relative", @"\\.\pipe\x", "C:\\bad\nname" })
+            Check(!Explorer.IsFolderPath(s), "reject non-folder input");
+    }
+}
+
+internal static partial class Desktop
+{
+    [DllImport("user32.dll")] static extern nint GetLastActivePopup(nint owner);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] static extern void SwitchToThisWindow(nint h, bool altTab);
+    private static void Activate(nint hwnd)
+    {
+        SetForegroundWindow(hwnd);
+        if (!Until(() => Windows.GetForegroundWindow() == hwnd, 250))
+            SwitchToThisWindow(hwnd, true);
+        Program.Check(Until(() => Windows.GetForegroundWindow() == hwnd, 1000), "test window obtained focus");
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(nint hwnd, StringBuilder text, int size);
+
+    private static string Text(nint hwnd)
+    {
+        var buffer = new StringBuilder(2048);
+        GetWindowText(hwnd, buffer, buffer.Capacity);
+        return buffer.ToString();
+    }
+
+    private static bool Until(Func<bool> condition, int milliseconds = 4000)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (timeout.ElapsedMilliseconds < milliseconds)
+        {
+            if (condition()) return true;
+            Thread.Sleep(50);
+        }
+        return false;
+    }
+
+    internal static void Run(bool apps = false, string? package = null)
+    {
+        using var monitor = Process.Start(new ProcessStartInfo(package ?? Environment.ProcessPath!,
+            package == null ? "--monitor" : "")
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            CreateNoWindow = true
+        })!;
+        if (package == null)
+        {
+            monitor.StandardInput.WriteLine(Environment.ProcessId);
+            Program.Check(monitor.StandardOutput.ReadLine() == "ready", "separate monitor process started");
+        }
+        else
+        {
+            Program.Check(monitor.WaitForInputIdle(12000) && !monitor.HasExited, "portable utility running");
+        }
+        using var owner = new Form { Text = "File Picker Mover tests", Width = 360, Height = 120 };
+        owner.Show();
+        var target = Directory.CreateTempSubdirectory("Picker Mover Å ");
+        nint explorer = 0, secondWindow = 0;
+        var second = target.CreateSubdirectory("Nested #2 + test");
+        try
+        {
+            if (apps)
+            {
+                TestApps(target.FullName, ref explorer);
+                return;
+            }
+            const string filename = "Keep this + Å.txt";
+            using var save = new SaveFileDialog { FileName = filename, InitialDirectory = Environment.SystemDirectory,
+                RestoreDirectory = true, AddToRecent = false, Filter = "Text files|*.txt|All files|*.*" };
+            using var open = new OpenFileDialog { FileName = filename, InitialDirectory = Environment.SystemDirectory,
+                RestoreDirectory = true, AddToRecent = false };
+            using var folder = new FolderBrowserDialog { InitialDirectory = Environment.SystemDirectory, AddToRecent = false };
+            foreach (CommonDialog picker in new CommonDialog[] { save, open, folder })
+            {
+                Console.WriteLine(picker.GetType().Name);
+                nint ownerWindow = owner.Handle;
+                var probe = Task.Run(() =>
+                {
+                    nint dialog = 0;
+                    try
+                    {
+                        Program.Check(Until(() => Windows.IsPicker(dialog = GetLastActivePopup(ownerWindow))), "picker detected");
+                        string Address() => Text(Windows.Find(Windows.AddressBar(dialog), "ToolbarWindow32",
+                            h => Windows.Class(Windows.GetParent(h)) == "Breadcrumb Parent"));
+                        string Filename() => Text(Windows.Find(dialog, "Edit",
+                            h => Windows.GetDlgCtrlID(h) is 1001 or 1148 && Windows.Class(Windows.GetParent(h)) == "ComboBox"));
+                        Thread.Sleep(500);
+                        Program.Check(Address().EndsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase), "initial directory unchanged");
+                        if (explorer == 0)
+                        {
+                            using var launch = Process.Start("explorer.exe", $"\"{target.FullName}\"");
+                            Program.Check(Until(() =>
+                            {
+                                var candidate = Windows.GetForegroundWindow();
+                                if (Windows.Class(candidate) != "CabinetWClass" ||
+                                    !string.Equals(Explorer.Read(candidate),target.FullName,StringComparison.OrdinalIgnoreCase)) return false;
+                                explorer = candidate;
+                                return true;
+                            }, 8000), "Explorer COM returned the test directory");
+                        }
+                        else
+                        {
+                            Activate(explorer);
+                            Program.Check(Until(() => Windows.GetForegroundWindow() == explorer), "activate existing Explorer");
+                        }
+                        Thread.Sleep(650);
+                        Activate(dialog);
+                        Program.Check(Until(() => Windows.GetForegroundWindow() == dialog), "return to dialog");
+                        var success = Until(() => Address().EndsWith(target.FullName, StringComparison.OrdinalIgnoreCase));
+                        if (!success)
+                        {
+                            Console.WriteLine($"Foreground {Windows.GetForegroundWindow() == dialog} Focus {Windows.Class(Windows.Focus())} {Windows.GetDlgCtrlID(Windows.Focus())} Address {Address()}");
+                            Windows.Find(Windows.AddressBar(dialog), "Edit", h => { Console.WriteLine($"Address edit [{Text(h)}] visible {Windows.IsWindowVisible(h)}"); return false; });
+                        }
+                        Program.Check(success, "navigated to Explorer folder");
+                        Thread.Sleep(300);
+                        if (picker is FileDialog) Program.Check(Filename() == filename, "preserved filename");
+                        if (picker == save)
+                        {
+                            using var launch = Process.Start("explorer.exe", $"\"{second.FullName}\"");
+                            Program.Check(Until(() =>
+                            {
+                                var candidate = Windows.GetForegroundWindow();
+                                if (Windows.Class(candidate) != "CabinetWClass" ||
+                                    !string.Equals(Explorer.Read(candidate), second.FullName, StringComparison.OrdinalIgnoreCase)) return false;
+                                secondWindow = candidate;
+                                return true;
+                            }, 8000), "second Explorer window");
+                            Thread.Sleep(500);
+                            Activate(dialog);
+                            Program.Check(Until(() => Address().EndsWith(second.FullName, StringComparison.OrdinalIgnoreCase)),
+                                "same picker followed the second window");
+                            Program.Check(Filename() == filename, "preserved filename on repeat");
+                        }
+                    }
+                    finally
+                    {
+                        var popup = GetLastActivePopup(ownerWindow);
+                        if (popup != ownerWindow && Windows.Class(popup) == "#32770")
+                            Windows.PostMessage(popup, 0x10, 0, 0);
+                    }
+                });
+                var result = picker.ShowDialog(owner);
+                probe.GetAwaiter().GetResult();
+                Program.Check(result == DialogResult.Cancel, "closed without accepting");
+            }
+        }
+        finally
+        {
+            if (secondWindow != 0 && string.Equals(Explorer.Read(secondWindow), second.FullName, StringComparison.OrdinalIgnoreCase))
+                Windows.PostMessage(secondWindow, 0x10, 0, 0);
+            if (explorer != 0 && string.Equals(Explorer.Read(explorer),target.FullName,StringComparison.OrdinalIgnoreCase))
+                Windows.PostMessage(explorer, 0x10, 0, 0);
+            Thread.Sleep(250);
+            if (package != null && !monitor.HasExited)
+            {
+                // Only terminate the exact isolated tray process started by this test.
+                monitor.Kill();
+                monitor.WaitForExit();
+            }
+            second.Delete(false);
+            target.Delete(false);
+        }
+    }
+}
+
+
