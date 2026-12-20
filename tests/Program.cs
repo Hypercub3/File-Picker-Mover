@@ -23,6 +23,7 @@ internal static class Program
                 return 0;
             }
             TestSessions();
+            TestPausedIcon();
             if (args is ["--desktop"]) Desktop.Run();
             if (args is ["--package", var exe]) Desktop.Run(package: Path.GetFullPath(exe));
             if (args is ["--apps"]) Desktop.Run(true);
@@ -39,6 +40,27 @@ internal static class Program
     {
         if (!condition) throw new Exception("FAILED: " + description);
         Console.WriteLine("PASS " + description);
+    }
+
+    private static void TestPausedIcon()
+    {
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream("Mover.ico")!;
+        using var folder = new Icon(stream, 32, 32);
+        using var original = folder.ToBitmap();
+        using var paused = Tray.CreatePausedIcon(folder);
+        using var gray = paused.ToBitmap();
+        Check(gray.Size == original.Size, "paused icon keeps the folder dimensions");
+        var shades = new HashSet<byte>();
+        for (int y = 0; y < gray.Height; y++)
+        for (int x = 0; x < gray.Width; x++)
+        {
+            var pixel = gray.GetPixel(x, y);
+            var source = original.GetPixel(x, y);
+            if (pixel.A != source.A || pixel.R != pixel.G || pixel.G != pixel.B)
+                throw new Exception($"Unexpected paused icon pixel at ({x}, {y}): {pixel}, original {source}");
+            if (pixel.A == 255) shades.Add(pixel.R);
+        }
+        Check(shades.Count > 1, "paused folder retains contrast and transparency in grayscale");
     }
 
     private static void TestSessions()

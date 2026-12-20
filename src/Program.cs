@@ -35,10 +35,12 @@ internal sealed class Tray : ApplicationContext
     private readonly NotifyIcon icon;
     private readonly ToolStripMenuItem toggle;
     private readonly Icon folder = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+    private readonly Icon pausedFolder;
     private SettingsForm? settings;
 
     internal Tray()
     {
+        pausedFolder = CreatePausedIcon(folder);
         toggle = new ToolStripMenuItem("&Pause", null, (_, _) => SetEnabled(!monitor.Enabled));
         menu.Items.Add(toggle);
         menu.Items.Add("&Settings…", null, (_, _) => ShowSettings());
@@ -48,12 +50,33 @@ internal sealed class Tray : ApplicationContext
         icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
     }
 
+    internal static Icon CreatePausedIcon(Icon source)
+    {
+        using var bitmap = source.ToBitmap();
+        for (int y = 0; y < bitmap.Height; y++)
+        for (int x = 0; x < bitmap.Width; x++)
+        {
+            var pixel = bitmap.GetPixel(x, y);
+            int gray = (299 * pixel.R + 587 * pixel.G + 114 * pixel.B + 500) / 1000;
+            bitmap.SetPixel(x, y, Color.FromArgb(pixel.A, gray, gray, gray));
+        }
+
+        // FromHandle borrows the HICON, so keep an independent copy for the tray.
+        nint handle = bitmap.GetHicon();
+        try
+        {
+            using var borrowed = Icon.FromHandle(handle);
+            return (Icon)borrowed.Clone();
+        }
+        finally { Windows.DestroyIcon(handle); }
+    }
+
     private void SetEnabled(bool enabled)
     {
         monitor.Enabled = enabled;
         toggle.Text = enabled ? "&Pause" : "&Enable";
         icon.Text = enabled ? "File Picker Mover" : "File Picker Mover (paused)";
-        icon.Icon = enabled ? folder : SystemIcons.Warning;
+        icon.Icon = enabled ? folder : pausedFolder;
         if (settings is { IsDisposed: false }) settings.UpdateStatus(enabled);
     }
 
@@ -76,6 +99,7 @@ internal sealed class Tray : ApplicationContext
             settings?.Dispose();
             icon.Visible = false;
             icon.Dispose();
+            pausedFolder.Dispose();
             folder.Dispose();
             menu.Dispose();
         }

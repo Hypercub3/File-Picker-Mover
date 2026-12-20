@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/FilePickerMover.csproj" />
+    <EmbeddedResource Include="../src/Mover.ico" LogicalName="Mover.ico" />
   </ItemGroup>
 </Project>

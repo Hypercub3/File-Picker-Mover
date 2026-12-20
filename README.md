@@ -15,7 +15,7 @@ Each dialog tracks visits separately. A new dialog starts without a destination.
 
 ## Controls
 
-Right-click the tray icon to pause, enable, open settings, or exit. Double-click for settings. Pausing clears pending visits. The utility starts enabled each time you run it.
+Right-click the tray icon to pause, enable, open settings, or exit. Double-click for settings. Pausing clears pending visits and turns the folder and arrow gray. Enabling restores their colors. The utility starts enabled each time you run it.
 
 **Start with Windows** is off by default. It adds a per-user Run entry named `FilePickerMover` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Clear the checkbox before moving or removing the executable. There is no installer. The single-file .NET bundle extracts native runtime files under your Windows temporary directory on first launch.
 

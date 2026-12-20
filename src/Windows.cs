@@ -15,6 +15,8 @@ internal static class Windows
     [DllImport("user32.dll")]
     internal static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")]
+    internal static extern bool DestroyIcon(nint icon);
+    [DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]
     internal static extern bool IsWindowVisible(nint hwnd);
