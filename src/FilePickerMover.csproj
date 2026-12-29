@@ -9,7 +9,7 @@
     <ApplicationIcon>Mover.ico</ApplicationIcon>
     <Product>File Picker Mover</Product>
     <Description>Follow the last File Explorer folder when returning to a Windows file dialog.</Description>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Tests" />
