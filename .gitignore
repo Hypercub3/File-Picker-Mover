@@ -1,6 +1,5 @@
 bin/
 obj/
-dist/
 /releases/*/*.exe
 /releases/*/SHA256SUMS.txt
 .vs/
