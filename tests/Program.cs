@@ -157,6 +157,7 @@ internal static partial class Desktop
         var target = Directory.CreateTempSubdirectory("Picker Mover Å ");
         nint explorer = 0, secondWindow = 0;
         var second = target.CreateSubdirectory("Nested #2 + test");
+        var rows = new List<DirectoryInfo>();
         try
         {
             if (apps)
@@ -171,11 +172,17 @@ internal static partial class Desktop
                 RestoreDirectory = true, AddToRecent = false };
             using var folder = new FolderBrowserDialog { InitialDirectory = Environment.SystemDirectory, AddToRecent = false };
             using var classic = new FolderBrowserDialog { AutoUpgradeEnabled = false,
-                ShowNewFolderButton = false, SelectedPath = Environment.SystemDirectory,
+                ShowNewFolderButton = false, SelectedPath = target.Parent!.FullName,
                 Description = "Choose a folder to scan" };
             foreach (CommonDialog picker in new CommonDialog[] { save, open, folder, classic })
             {
                 if (treeOnly && picker != classic) continue;
+                if (picker == classic)
+                {
+                    // Give the tree enough rows below the selection to scroll it to the top.
+                    for (int i = 0; i < 120; i++)
+                        rows.Add(target.CreateSubdirectory($"Row {i:D3}"));
+                }
                 Console.WriteLine(picker.GetType().Name);
                 nint ownerWindow = owner.Handle;
                 var probe = Task.Run(() =>
@@ -231,6 +238,15 @@ internal static partial class Desktop
                         if (picker == classic)
                         {
                             Program.Check(Until(() => Selection() != initial && Selection() != 0), "tree selection changed");
+                            var selected = Selection();
+                            Program.Check(Until(() =>
+                            {
+                                var child = TreeMessage(tree, 0x110A, 4, selected); // TVGN_CHILD
+                                return child != 0 && TreeMessage(tree, 0x110A, 6, selected) == child; // TVGN_NEXTVISIBLE
+                            }), "selected folder expanded to reveal its child");
+                            Program.Check(Until(() => TreeMessage(tree, 0x110A, 5, 0) == selected),
+                                "selected folder is the first visible row"); // TVGN_FIRSTVISIBLE
+                            Program.Check(Selection() == selected, "parent folder remains selected");
                             Thread.Sleep(300);
                             Program.Check(GetLastActivePopup(ownerWindow) == dialog, "tree left open for confirmation");
                             // Only the test host accepts its own dialog to verify the exact path.
@@ -293,6 +309,7 @@ internal static partial class Desktop
                 monitor.Kill();
                 monitor.WaitForExit();
             }
+            foreach (var row in rows) row.Delete(false);
             second.Delete(false);
             target.Delete(false);
         }

@@ -7,7 +7,7 @@ File Picker Mover is a Windows tray utility. It changes the folder shown in a fi
 1. Run **dist\FilePickerMover.exe**. Look for the yellow folder with a blue arrow in the notification area, including the hidden icons menu.
 2. Open **Save As**, **Open**, **Select Folder**, or **Browse For Folder** in another program.
 3. Leave the dialog open and switch to a File Explorer window. Open the destination folder, or simply view an already-open folder.
-4. Return to the dialog. The folder changes automatically. In a classic Browse For Folder dialog, the folder is highlighted in the tree. Check the destination and choose Save, Open, Select Folder, or OK yourself.
+4. Return to the dialog. The folder changes automatically. In a classic Browse For Folder dialog, the selected folder expands to show its immediate subfolders and stays highlighted. The tree scrolls the selection as close to the top as Windows allows, leaving other branches open. Check the destination and choose Save, Open, Select Folder, or OK yourself.
 
 The destination is the folder displayed in Explorer. Selecting a subfolder without opening it leaves the current folder as the destination. If you visit several Explorer windows, the last one wins. Repeat the switch as often as needed.
 
@@ -49,4 +49,4 @@ dotnet run --project tests -- --apps
 
 The tree test checks cross-process folder selection directly without Explorer. The desktop test runs a separate tray process and exercises Save As, Open, Select Folder and Browse For Folder with two Explorer windows. The package test uses the published executable and stops its test process afterward. The app test targets classic Windows 10 Notepad and Firefox installed in Program Files. It uses a temporary offline profile and a local test download.
 
-Source files are in `src`. The monitor listens for foreground and window destruction events. Explorer's shell automation interface supplies the folder path, and targeted Win32 messages read and update the address bar. The path is checked before sending Enter to that control. For classic dialogs, the mover sends BFFM_SETSELECTIONW with a temporary Unicode path buffer in the host process. If the message times out, the buffer remains until the host exits so the shell can finish reading it.
+Source files are in `src`. The monitor listens for foreground and window destruction events. Explorer's shell automation interface supplies the folder path, and targeted Win32 messages read and update the address bar. The path is checked before sending Enter to that control. For classic dialogs, the mover sends BFFM_SETSELECTIONW and BFFM_SETEXPANDED with a temporary Unicode path buffer in the host process. If the message times out, the buffer remains until the host exits so the shell can finish reading it.

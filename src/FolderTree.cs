@@ -7,6 +7,10 @@ namespace FilePickerMover;
 internal static class FolderTree
 {
     private const int BffmSetSelectionW = 0x400 + 103;
+    private const int BffmSetExpanded = 0x400 + 106;
+    private const int TvmExpand = 0x1102, TveExpand = 2;
+    private const int TvmGetNextItem = 0x110A, TvmSelectItem = 0x110B;
+    private const int TvgnChild = 4, TvgnCaret = 9, TvgnFirstVisible = 5;
     private const uint VmOperation = 0x8, VmWrite = 0x20;
     private const uint ReserveCommit = 0x3000, ReadWrite = 4, Release = 0x8000;
 
@@ -39,20 +43,55 @@ internal static class FolderTree
         if (buffer == 0) return false;
         try
         {
-            if (!WriteProcessMemory(process, buffer, bytes, size, out var written) || written != size ||
-                !active() || !Windows.HasFolderTree(dialog) ||
-                GetWindowThreadProcessId(dialog, out var owner) == 0 || owner != pid) return false;
+            if (!WriteProcessMemory(process, buffer, bytes, size, out var written) || written != size)
+                return false;
 
-            if (SendMessageTimeout(dialog, BffmSetSelectionW, 1, buffer, 0x22, 2000, out _) != 0)
-                return true;
-            // On timeout the shell may still be reading. Leave this allocation
-            // to process cleanup instead of invalidating a live pointer.
-            buffer = 0;
-            return false;
+            bool SendPath(int message)
+            {
+                if (!active() || !Windows.HasFolderTree(dialog) ||
+                    GetWindowThreadProcessId(dialog, out var owner) == 0 || owner != pid) return false;
+                if (SendMessageTimeout(dialog, message, 1, buffer, 0x22, 2000, out _) != 0)
+                    return true;
+                // On timeout the shell may still be reading the path.
+                buffer = 0;
+                return false;
+            }
+
+            // Expand the same path without toggling it or selecting a child.
+            if (!SendPath(BffmSetSelectionW) || !SendPath(BffmSetExpanded)) return false;
+            ScrollToSelection(dialog, active);
+            return true;
         }
         finally
         {
             if (buffer != 0) VirtualFreeEx(process, buffer, 0, Release);
         }
+    }
+
+    private static void ScrollToSelection(nint dialog, Func<bool> active)
+    {
+        var tree = Windows.FolderTreeHandle(dialog);
+        nint Selected() => tree != 0 && active() && Windows.FolderTreeHandle(dialog) == tree &&
+            SendMessageTimeout(tree, TvmGetNextItem, TvgnCaret, 0, 0x22, 350, out var current) != 0
+                ? current : 0;
+
+        var item = Selected();
+        if (item == 0) return;
+
+        // Large branches can load asynchronously. Retry expansion only while
+        // the same folder is selected and the shell hasn't exposed children.
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (SendMessageTimeout(tree, TvmGetNextItem, TvgnChild, item, 0x22, 350, out var child) == 0) return;
+            if (child != 0) break;
+            Thread.Sleep(200);
+            if (Selected() != item) return;
+            if (SendMessageTimeout(tree, TvmExpand, TveExpand, item, 0x22, 900, out var expanded) == 0) return;
+            if (expanded != 0) break;
+        }
+
+        // FIRSTVISIBLE scrolls without changing selection or collapsing siblings.
+        if (Selected() == item)
+            SendMessageTimeout(tree, TvmSelectItem, TvgnFirstVisible, item, 0x22, 350, out _);
     }
 }

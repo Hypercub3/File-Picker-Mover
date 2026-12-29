@@ -76,9 +76,14 @@ internal static class Windows
 
     internal static nint AddressBar(nint dialog) => Find(dialog, "Address Band Root");
 
-    internal static bool HasFolderTree(nint dialog) =>
-        Find(dialog, "SHBrowseForFolder ShellNameSpace Control", shell =>
-            GetParent(shell) == dialog && Find(shell, "SysTreeView32", IsWindowVisible) != 0) != 0;
+    internal static nint FolderTreeHandle(nint dialog)
+    {
+        var shell = Find(dialog, "SHBrowseForFolder ShellNameSpace Control",
+            h => GetParent(h) == dialog);
+        return Find(shell, "SysTreeView32", IsWindowVisible);
+    }
+
+    internal static bool HasFolderTree(nint dialog) => FolderTreeHandle(dialog) != 0;
 
     internal static bool IsPicker(nint hwnd) =>
         Class(hwnd) == "#32770" && IsWindowVisible(hwnd) &&
