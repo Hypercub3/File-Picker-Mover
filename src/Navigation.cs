@@ -28,14 +28,18 @@ internal static class Navigation
             && Windows.IsWindowEnabled(dialog) && Windows.IsWindowVisible(dialog);
 
         if (!Active() || !Windows.IsPicker(dialog)) return false;
+        // Let Alt+Tab and mouse activation finish before moving focus.
+        for (int i = 0; i < 40 && Active() && InputHeld(); i++) Thread.Sleep(20);
+        if (!Active() || InputHeld()) return false;
+        if (Windows.HasFolderTree(dialog))
+            return FolderTree.Select(dialog, path, () => Active() && !InputHeld());
+
         var bar = Windows.AddressBar(dialog);
         var toolbar = Windows.Find(bar, "ToolbarWindow32", h =>
             Windows.Class(Windows.GetParent(h)) == "Breadcrumb Parent" && Windows.IsWindowVisible(h));
         if (toolbar == 0) return false;
 
-        // Let Alt+Tab and mouse activation finish before moving focus.
-        for (int i = 0; i < 40 && Active() && InputHeld(); i++) Thread.Sleep(20);
-        if (!Active() || InputHeld() || !Windows.IsChild(dialog, toolbar) ||
+        if (!Active() || !Windows.IsChild(dialog, toolbar) ||
             !Windows.IsWindowVisible(toolbar)) return false;
 
         // The Windows breadcrumb turns into a text editor on a click outside

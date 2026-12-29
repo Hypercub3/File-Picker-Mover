@@ -11,6 +11,12 @@ internal static class Program
         Application.EnableVisualStyles();
         try
         {
+            if (args is ["--select-tree", var handle, var path])
+            {
+                var dialog = nint.Parse(handle);
+                return Windows.HasFolderTree(dialog) &&
+                    FolderTree.Select(dialog, path, () => Windows.IsPicker(dialog)) ? 0 : 1;
+            }
             if (args is ["--monitor"])
             {
                 using var parent = Process.GetProcessById(int.Parse(Console.ReadLine()!));
@@ -24,6 +30,7 @@ internal static class Program
             }
             TestSessions();
             TestPausedIcon();
+            if (args is ["--tree"]) Desktop.Run(treeOnly: true);
             if (args is ["--desktop"]) Desktop.Run();
             if (args is ["--package", var exe]) Desktop.Run(package: Path.GetFullPath(exe));
             if (args is ["--apps"]) Desktop.Run(true);
@@ -94,6 +101,9 @@ internal static class Program
 
 internal static partial class Desktop
 {
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    static extern nint TreeMessage(nint tree, int message, nint wParam, nint lParam);
+
     [DllImport("user32.dll")] static extern nint GetLastActivePopup(nint owner);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] static extern void SwitchToThisWindow(nint h, bool altTab);
@@ -125,7 +135,7 @@ internal static partial class Desktop
         return false;
     }
 
-    internal static void Run(bool apps = false, string? package = null)
+    internal static void Run(bool apps = false, string? package = null, bool treeOnly = false)
     {
         using var monitor = Process.Start(new ProcessStartInfo(package ?? Environment.ProcessPath!,
             package == null ? "--monitor" : "")
@@ -160,8 +170,12 @@ internal static partial class Desktop
             using var open = new OpenFileDialog { FileName = filename, InitialDirectory = Environment.SystemDirectory,
                 RestoreDirectory = true, AddToRecent = false };
             using var folder = new FolderBrowserDialog { InitialDirectory = Environment.SystemDirectory, AddToRecent = false };
-            foreach (CommonDialog picker in new CommonDialog[] { save, open, folder })
+            using var classic = new FolderBrowserDialog { AutoUpgradeEnabled = false,
+                ShowNewFolderButton = false, SelectedPath = Environment.SystemDirectory,
+                Description = "Choose a folder to scan" };
+            foreach (CommonDialog picker in new CommonDialog[] { save, open, folder, classic })
             {
+                if (treeOnly && picker != classic) continue;
                 Console.WriteLine(picker.GetType().Name);
                 nint ownerWindow = owner.Handle;
                 var probe = Task.Run(() =>
@@ -175,8 +189,23 @@ internal static partial class Desktop
                         string Filename() => Text(Windows.Find(dialog, "Edit",
                             h => Windows.GetDlgCtrlID(h) is 1001 or 1148 && Windows.Class(Windows.GetParent(h)) == "ComboBox"));
                         Thread.Sleep(500);
-                        Program.Check(Address().EndsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase), "initial directory unchanged");
-                        if (explorer == 0)
+                        var tree = Windows.Find(dialog, "SysTreeView32");
+                        nint Selection() => TreeMessage(tree, 0x110A, 9, 0); // TVM_GETNEXTITEM, TVGN_CARET
+                        var initial = picker == classic ? Selection() : 0;
+                        if (picker == classic)
+                            Program.Check(Windows.HasFolderTree(dialog) && initial != 0, "classic folder tree detected");
+                        else
+                            Program.Check(Address().EndsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase), "initial directory unchanged");
+                        if (treeOnly)
+                        {
+                            using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
+                            {
+                                UseShellExecute = false, CreateNoWindow = true,
+                                ArgumentList = { "--select-tree", dialog.ToString(), target.FullName }
+                            })!;
+                            Program.Check(child.WaitForExit(6000) && child.ExitCode == 0, "sent cross-process selection");
+                        }
+                        else if (explorer == 0)
                         {
                             using var launch = Process.Start("explorer.exe", $"\"{target.FullName}\"");
                             Program.Check(Until(() =>
@@ -193,9 +222,22 @@ internal static partial class Desktop
                             Activate(explorer);
                             Program.Check(Until(() => Windows.GetForegroundWindow() == explorer), "activate existing Explorer");
                         }
-                        Thread.Sleep(650);
-                        Activate(dialog);
-                        Program.Check(Until(() => Windows.GetForegroundWindow() == dialog), "return to dialog");
+                        if (!treeOnly)
+                        {
+                            Thread.Sleep(650);
+                            Activate(dialog);
+                            Program.Check(Until(() => Windows.GetForegroundWindow() == dialog), "return to dialog");
+                        }
+                        if (picker == classic)
+                        {
+                            Program.Check(Until(() => Selection() != initial && Selection() != 0), "tree selection changed");
+                            Thread.Sleep(300);
+                            Program.Check(GetLastActivePopup(ownerWindow) == dialog, "tree left open for confirmation");
+                            // Only the test host accepts its own dialog to verify the exact path.
+                            Windows.PostMessage(dialog, 0x111, 1, 0);
+                            Until(() => GetLastActivePopup(ownerWindow) != dialog);
+                            return;
+                        }
                         var success = Until(() => Address().EndsWith(target.FullName, StringComparison.OrdinalIgnoreCase));
                         if (!success)
                         {
@@ -232,7 +274,10 @@ internal static partial class Desktop
                 });
                 var result = picker.ShowDialog(owner);
                 probe.GetAwaiter().GetResult();
-                Program.Check(result == DialogResult.Cancel, "closed without accepting");
+                if (picker == classic)
+                    Program.Check(result == DialogResult.OK && string.Equals(classic.SelectedPath,
+                        target.FullName, StringComparison.OrdinalIgnoreCase), "classic picker selected Explorer folder");
+                else Program.Check(result == DialogResult.Cancel, "closed without accepting");
             }
         }
         finally

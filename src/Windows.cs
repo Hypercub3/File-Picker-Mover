@@ -76,9 +76,13 @@ internal static class Windows
 
     internal static nint AddressBar(nint dialog) => Find(dialog, "Address Band Root");
 
+    internal static bool HasFolderTree(nint dialog) =>
+        Find(dialog, "SHBrowseForFolder ShellNameSpace Control", shell =>
+            GetParent(shell) == dialog && Find(shell, "SysTreeView32", IsWindowVisible) != 0) != 0;
+
     internal static bool IsPicker(nint hwnd) =>
         Class(hwnd) == "#32770" && IsWindowVisible(hwnd) &&
-        AddressBar(hwnd) != 0 && Find(hwnd, "SHELLDLL_DefView") != 0 &&
+        (HasFolderTree(hwnd) || (AddressBar(hwnd) != 0 && Find(hwnd, "SHELLDLL_DefView") != 0)) &&
         Find(hwnd, "Button", b => GetDlgCtrlID(b) == 1) != 0;
 }
 
